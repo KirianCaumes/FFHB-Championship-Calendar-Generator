@@ -3,10 +3,19 @@
  * @type {import('lint-staged').Config}
  */
 module.exports = {
-    '*.{ts,tsx,js,jsx,mjs}': [
-        'prettier --ignore-unknown --check',
-        'eslint --max-warnings=0',
+    '*.{ts,mts}': [
+        "bash -c 'tsc --noEmit'",
+        'oxfmt --check --no-error-on-unmatched-pattern',
+        'oxlint --no-error-on-unmatched-pattern',
         'cspell --no-progress --dot --gitignore --no-must-find-files',
     ],
-    '*.{html,json,svg,yml,xml}': ['prettier --ignore-unknown --check', 'cspell --no-progress --dot --gitignore --no-must-find-files'],
+    '*.{js,cjs,mjs}': [
+        'oxfmt --check --no-error-on-unmatched-pattern',
+        'oxlint --no-error-on-unmatched-pattern',
+        'cspell --no-progress --dot --gitignore --no-must-find-files',
+    ],
+    '*.{html,json,svg,yml,xml}': [
+        'oxfmt --check --no-error-on-unmatched-pattern',
+        'cspell --no-progress --dot --gitignore --no-must-find-files',
+    ],
 }

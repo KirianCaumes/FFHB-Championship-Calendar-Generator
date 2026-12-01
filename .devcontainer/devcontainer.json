@@ -12,10 +12,9 @@
         "firefox-devtools.vscode-firefox-debug",
         "msjsdiag.debugger-for-chrome",
         "davidanson.vscode-markdownlint",
-        "dbaeumer.vscode-eslint",
+        "oxc.oxc-vscode",
         "stylelint.vscode-stylelint",
         "pflannery.vscode-versionlens",
-        "esbenp.prettier-vscode",
         "streetsidesoftware.code-spell-checker",
         "streetsidesoftware.code-spell-checker-french"
       ]

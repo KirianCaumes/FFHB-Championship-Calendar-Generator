@@ -31,10 +31,10 @@ export default async function index(
 
         return res.end(ics)
     } catch (error) {
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- The failure goes to the container output
         console.error(error)
         return res.status(400).send(`
-            <p>Une erreur est survenue : <i>${(error as Error | undefined)?.message ?? ''}</i></p>
+            <p>Une erreur est survenue : <i>${error instanceof Error ? error.message : ''}</i></p>
             <p>Veuillez vérifier que le lien fourni respecte bien <a href="/" target="_blank">les conditions</a> :
             <a href={${url}} target="_blank">${url}</a>.</p>
             <p>Vous pouvez également contacter un administrateur du site.</p>

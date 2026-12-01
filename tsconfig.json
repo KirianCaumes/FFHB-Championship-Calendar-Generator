@@ -15,5 +15,5 @@
     "allowJs": true,
     "skipLibCheck": true
   },
-  "include": ["src", "eslint.config.js", ".lintstagedrc.cjs", ".prettierrc.cjs", "cspell.config.cjs"]
+  "include": ["src", "*.mts", ".lintstagedrc.cjs", "cspell.config.cjs"]
 }

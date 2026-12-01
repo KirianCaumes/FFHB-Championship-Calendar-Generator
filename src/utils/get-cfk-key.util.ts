@@ -10,6 +10,9 @@ export default async function getCfkKey(): Promise<string> {
     const text = await res.text()
 
     const { document } = new JSDOM(text).window
-    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    return document.body.getAttribute('data-cfk')!
+    const key = document.body.dataset.cfk
+    if (!key) {
+        throw new Error('No CFK key found on ffhandball.fr')
+    }
+    return key
 }

@@ -1,41 +1,36 @@
-import { mkdir, stat, readFile, writeFile } from 'fs/promises'
 import { existsSync } from 'fs'
+import { mkdir, stat, readFile, writeFile } from 'fs/promises'
 import ical from 'ical-generator'
 import { JSDOM } from 'jsdom'
-import getCfkKey from 'utils/get-cfk-key.util'
 import decipher from 'utils/decipher.util'
-import type { FfhbApiAddressResult, FfhbApiCompetitionListResult, FfhbApiJourneesResult } from 'interfaces/ffhb-api-result.interface'
+import getCfkKey from 'utils/get-cfk-key.util'
 import type { ICalCalendarData, ICalEventData } from 'ical-generator'
+import type { FfhbApiAddressResult, FfhbApiCompetitionListResult, FfhbApiJourneesResult } from 'interfaces/ffhb-api-result.interface'
 
 const ICALS_FOLDER = './icals'
 
 /**
- * Request from FFHB API
+ * Request from FFHB website or API
  * @param config config
- * @param cfkKey cfkKey
- * @returns data deciphered
+ * @param config.url Url to fetch
+ * @param config.params Query params added to the url
+ * @param config.method HTTP method
+ * @returns Raw response text, ciphered for the API
  */
-const request = async <T = string>(
-    config: {
-        /** Url */
-        url: string
-        /** Params */
-        params?: Record<string, string | number | boolean | undefined>
-        /** Method */
-        method?: RequestInit['method']
-    },
-    cfkKey?: string,
-): Promise<T> => {
+const request = async (config: {
+    /** Url */
+    url: string
+    /** Params */
+    params?: Record<string, string | number | boolean | undefined>
+    /** Method */
+    method?: RequestInit['method']
+}): Promise<string> => {
     const url = new URL(config.url)
     Object.entries(config.params ?? {}).forEach(([key, value]) => {
         url.searchParams.append(key, value?.toString() ?? '')
     })
     const res = await fetch(url, config)
-    const text = await res.text()
-    if (cfkKey) {
-        return decipher<T>(text, cfkKey)
-    }
-    return text as T
+    return res.text()
 }
 
 /**
@@ -52,13 +47,13 @@ export default async function getIcs({
     title: string
 }): Promise<string> {
     /** Equipe Id from URL */
-    const equipeId = /\/equipe-([^)]+)\//gm.exec(url)?.[1] ?? ''
+    const equipeId = /\/equipe-([^)]+)\//.exec(url)?.[1] ?? ''
 
     /** Path to ICS file */
     const filePath = `${ICALS_FOLDER}/${equipeId}.ics`
 
     // Read from cache, if file was updated 1h ago max. That way, we can prevent spamming FFHB website
-    if (existsSync(filePath) && Math.abs((await stat(filePath)).mtime.getTime() - new Date().getTime()) / 36e5 < 1) {
+    if (existsSync(filePath) && Math.abs((await stat(filePath)).mtime.getTime() - Date.now()) / 36e5 < 1) {
         /** ICS file found */
         const ics = await readFile(filePath, 'utf-8')
 
@@ -74,8 +69,8 @@ export default async function getIcs({
     const cfkKey = await getCfkKey()
 
     /** Get rencontre list data */
-    const rencontreList = await request<FfhbApiCompetitionListResult>(
-        {
+    const rencontreList = decipher<FfhbApiCompetitionListResult>(
+        await request({
             url: 'https://www.ffhandball.fr/wp-json/competitions/v1/computeBlockAttributes',
             method: 'GET',
             params: {
@@ -83,7 +78,7 @@ export default async function getIcs({
                 url_competition: competitionId,
                 ext_equipe_id: equipeId,
             },
-        },
+        }),
         cfkKey,
     )
 
@@ -107,6 +102,7 @@ export default async function getIcs({
             const { document } = new JSDOM(addressData).window
 
             /** Address data found ont the page */
+            // eslint-disable-next-line typescript/no-unsafe-type-assertion -- The page embeds the address as JSON in the attributes of its component
             const address = JSON.parse(
                 document.querySelector('smartfire-component[name="competitions---rencontre-salle"]')?.getAttribute('attributes') ?? '{}',
             ) as FfhbApiAddressResult
@@ -119,14 +115,11 @@ export default async function getIcs({
     const teamName = (() => {
         /** All Teams list from match */
         const teams =
-            rencontreList.rencontres
-                ?.map(rencontre => [rencontre.equipe1Libelle, rencontre.equipe2Libelle])
-                .flat()
-                .filter(x => !!x) ?? []
+            rencontreList.rencontres?.flatMap(rencontre => [rencontre.equipe1Libelle, rencontre.equipe2Libelle]).filter(x => !!x) ?? []
 
         // Sort teams by occurrence and return first one
         // This will be the team of the current championship
-        return teams.sort((a, b) => teams.filter(team => team === a).length - teams.filter(team => team === b).length).pop()
+        return teams.toSorted((a, b) => teams.filter(team => team === a).length - teams.filter(team => team === b).length).pop()
     })()
 
     /**
@@ -134,7 +127,7 @@ export default async function getIcs({
      * Each journees is associated to a different pouleId (because some teams have multiple poules).
      */
     const journeesCache: Record<string, Array<FfhbApiJourneesResult>> = {
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+        // eslint-disable-next-line typescript/no-non-null-assertion, typescript/no-unsafe-type-assertion -- A poule of the API always has its id and journees, a JSON array
         [rencontreList.poule.ext_pouleId!]: JSON.parse(rencontreList.poule.journees!) as Array<FfhbApiJourneesResult>,
         // Check all rencontre to see if there is different poule(s)
         ...(
@@ -148,8 +141,8 @@ export default async function getIcs({
                     )
                     .map(async extPouleId => {
                         /** Get rencontre list data */
-                        const newRencontreList = await request<FfhbApiCompetitionListResult>(
-                            {
+                        const newRencontreList = decipher<FfhbApiCompetitionListResult>(
+                            await request({
                                 url: 'https://www.ffhandball.fr/wp-json/competitions/v1/computeBlockAttributes',
                                 method: 'GET',
                                 params: {
@@ -157,10 +150,11 @@ export default async function getIcs({
                                     url_competition: competitionId,
                                     ext_poule_id: extPouleId,
                                 },
-                            },
+                            }),
                             cfkKey,
                         )
 
+                        // eslint-disable-next-line typescript/no-unsafe-type-assertion -- The journees of a poule are a JSON array in the API
                         return { [extPouleId ?? '']: JSON.parse(newRencontreList.poule?.journees ?? '{}') as Array<FfhbApiJourneesResult> }
                     }) ?? [],
             )
@@ -214,7 +208,7 @@ export default async function getIcs({
                     })() ?? ''
 
                 /** Summary or title of the event */
-                // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+                // eslint-disable-next-line typescript/prefer-nullish-coalescing -- An empty team name shows as ? too
                 const summary = `${prefix.charAt(0).toUpperCase() + prefix.slice(1)} : ${rencontre.equipe1Libelle || '?'} vs ${rencontre.equipe2Libelle || '?'}`
 
                 /** Journee url to be displayed in event content */
@@ -263,12 +257,14 @@ export default async function getIcs({
                         return ''
                     }
                     const isTeamOne = rencontre.equipe1Libelle?.toLowerCase().trim() === teamName?.toLowerCase().trim()
-                    const teamOneScore = !Number.isNaN(parseInt(rencontre.equipe1Score, 10)) ? parseInt(rencontre.equipe1Score, 10) : 0
-                    const teamTwoScore = !Number.isNaN(parseInt(rencontre.equipe2Score, 10)) ? parseInt(rencontre.equipe2Score, 10) : 0
+                    // eslint-disable-next-line unicorn/prefer-number-coercion -- Reads the leading integer of the score, 0 when there is none
+                    const teamOneScore = parseInt(rencontre.equipe1Score, 10) || 0
+                    // eslint-disable-next-line unicorn/prefer-number-coercion -- Reads the leading integer of the score, 0 when there is none
+                    const teamTwoScore = parseInt(rencontre.equipe2Score, 10) || 0
                     if (isTeamOne ? teamOneScore > teamTwoScore : teamOneScore < teamTwoScore) {
                         return '✅'
                     }
-                    if (!isTeamOne ? teamOneScore > teamTwoScore : teamOneScore < teamTwoScore) {
+                    if (isTeamOne ? teamOneScore < teamTwoScore : teamOneScore > teamTwoScore) {
                         return '❌'
                     }
                     return '🟠'
@@ -279,23 +275,18 @@ export default async function getIcs({
                 /** FDM URL */
                 const fileUrl =
                     fileCode.length >= 4
-                        ? `https://fdm.fdme.ffhandball.fr/${[
-                              fileCode[0],
-                              fileCode[1],
-                              fileCode[2],
-                              fileCode[3],
-                              rencontre.fdmCode,
-                          ].join('/')}.pdf`
+                        ? `https://fdm.fdme.ffhandball.fr/${[fileCode[0], fileCode[1], fileCode[2], fileCode[3], rencontre.fdmCode].join(
+                              '/',
+                          )}.pdf`
                         : null
 
                 /** The 0 or more arbitres of the journee */
-                const referees = [rencontre.arbitre1, rencontre.arbitre2].filter(x => !!x) as Array<string>
+                const referees = [rencontre.arbitre1, rencontre.arbitre2].filter((x): x is string => !!x)
 
                 /** Location of the rencontre by the details results */
                 const locations = (() => {
-                    // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-                    const address = details[i]!
-                    if (address.status === 'fulfilled') {
+                    const address = details[i]
+                    if (address?.status === 'fulfilled') {
                         return address.value.address
                     }
                     return {} as FfhbApiAddressResult
@@ -324,7 +315,7 @@ export default async function getIcs({
                             .filter(x => !!x)
                             .join(' '),
                         fileUrl ? `🔗 ${fileUrl.replace('https://', '')}` : null,
-                        referees.length
+                        referees.length > 0
                             ? `🧑‍⚖️ ${new Intl.ListFormat('fr-FR', { style: 'long', type: 'conjunction' }).format(referees)}`
                             : null,
                         journeeUrl ? `#️⃣ ${journeeUrl}` : null,
@@ -345,15 +336,12 @@ export default async function getIcs({
      * Name of the calendar
      */
     const name: ICalCalendarData['name'] = (() => {
-        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-        const baseName = teamName || 'Équipe'
+        const baseName = teamName ?? 'Équipe'
 
         /** First journee date debut cache */
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        const firstDateDebut = journeesCache[Object.keys(journeesCache)[0]!]?.[0]?.date_debut ?? ''
+        const firstDateDebut = journeesCache[Object.keys(journeesCache)[0] ?? '']?.[0]?.date_debut ?? ''
         /** Last journee date debut cache */
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-        const lastDateDebut = journeesCache[Object.keys(journeesCache).at(-1)!]?.at(-1)?.date_debut ?? ''
+        const lastDateDebut = journeesCache[Object.keys(journeesCache).at(-1) ?? '']?.at(-1)?.date_debut ?? ''
 
         // Add years if possible to the calendar name
         if (firstDateDebut || lastDateDebut) {
